@@ -1,0 +1,117 @@
+// This is your Prisma schema file — the single source of truth for your DB.
+// After editing this, run: npm run prisma:migrate
+// Then open TablePlus and connect to localhost:5432 to see the tables visually.
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Enums ----------
+
+enum Role {
+  ADMIN
+  PROJECT_MANAGER
+  PRODUCTION_WORKER
+}
+
+enum UserStatus {
+  ACTIVE // has logged in and set their own password
+  PENDING // invited, hasn't logged in yet (still on temp password)
+  DISABLED // admin disabled the account
+}
+
+enum VerificationPurpose {
+  FORGOT_PASSWORD
+  CHANGE_PASSWORD
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
+// ---------- Models ----------
+
+model User {
+  id       String @id @default(uuid())
+  email    String @unique
+  username String @unique
+
+  fullName String
+  bio      String?
+  password String // always hashed with bcrypt, never plain text
+
+  role   Role
+  status UserStatus @default(PENDING)
+
+  // true if user is still using the temporary password sent in the invite email
+  mustChangePassword Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // relations
+  verificationCodes VerificationCode[]
+  refreshTokens     RefreshToken[]
+  tasksCreated      Task[]             @relation("TasksCreatedBy")
+  tasksAssigned     Task[]             @relation("TasksAssignedTo")
+
+  @@map("users")
+}
+
+// Stores the one-time codes used for "Forgot Password" and "Change Password"
+model VerificationCode {
+  id      String              @id @default(uuid())
+  code    String // 6-digit code, e.g. "482910"
+  purpose VerificationPurpose
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String
+
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, purpose])
+  @@map("verification_codes")
+}
+
+// Stores hashed refresh tokens so we can revoke sessions (logout, force logout)
+model RefreshToken {
+  id        String   @id @default(uuid())
+  tokenHash String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@map("refresh_tokens")
+}
+
+// Simple task model to power the "Today's Task" dashboard widget
+model Task {
+  id          String     @id @default(uuid())
+  title       String
+  description String?
+  status      TaskStatus @default(TODO)
+  dueDate     DateTime?
+
+  createdBy   User   @relation("TasksCreatedBy", fields: [createdById], references: [id])
+  createdById String
+
+  assignedTo   User?   @relation("TasksAssignedTo", fields: [assignedToId], references: [id])
+  assignedToId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("tasks")
+}
